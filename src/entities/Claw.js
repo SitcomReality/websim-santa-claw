@@ -9,15 +9,10 @@ export class Claw {
     this.physicsWorld = physicsWorld;
     this.grabbedBody = null;
     this.grabConstraint = null;
-    
-    // Control state
-    this.currentAperture = 0; // 0 = open, 1 = closed
-    this.closeSpeed = 0.05;
-    
-    // Configuration for the lozenge shape
-    this.palmWidth = 50;
-    this.fingerSegmentLength = 50;
-    this.angleOffset = Math.PI * 0.25; // 45 degrees
+
+    // 0 = fully open, 1 = fully closed
+    this.closeAmount = 0;
+    this.closeSpeed = 0.08;
     
     this.createClaw();
   }
@@ -25,177 +20,198 @@ export class Claw {
   createClaw() {
     const armEnd = this.arm.getEndBody();
     const startX = armEnd.position.x;
-    const startY = armEnd.position.y + CONSTANTS.ARM_SEGMENT_LENGTH / 2;
+    const startY = armEnd.position.y + CONSTANTS.ARM_SEGMENT_LENGTH/2;
     
-    // 1. Create Palm (the base of the claw)
-    this.palm = Matter.Bodies.rectangle(startX, startY, this.palmWidth, 15, {
+    // 1. Create Palm (small attachment point)
+    this.palm = Matter.Bodies.rectangle(startX, startY, 40, 20, {
       collisionFilter: getClawCollision(),
-      density: 0.1,
-      frictionAir: 0.1
+      density: 0.1
     });
     
-    // Securely attach palm to arm end
+    // Attach palm to arm
     this.palmConstraint = Matter.Constraint.create({
       bodyA: armEnd,
-      pointA: { x: 0, y: CONSTANTS.ARM_SEGMENT_LENGTH / 2 },
+      pointA: { x: 0, y: CONSTANTS.ARM_SEGMENT_LENGTH/2 },
       bodyB: this.palm,
-      pointB: { x: 0, y: -5 },
-      stiffness: 1,
-      length: 0
-    });
-    
-    // 2. Create L-Shaped Fingers
-    // Each finger is a compound body of two segments at 135 degrees (obtuse)
-    const createFinger = (isLeft) => {
-      const dir = isLeft ? -1 : 1;
-      const thickness = 10;
-      const len = this.fingerSegmentLength;
-      
-      // Upper part (pointing outwards/down)
-      const part1 = Matter.Bodies.rectangle(
-        dir * (len / 2 * Math.sin(this.angleOffset)),
-        len / 2 * Math.cos(this.angleOffset),
-        thickness,
-        len,
-        { angle: -dir * this.angleOffset }
-      );
-      
-      // Lower part (pointing inwards/down to form lozenge)
-      const part2 = Matter.Bodies.rectangle(
-        dir * (len * Math.sin(this.angleOffset) - len / 2 * Math.sin(this.angleOffset)),
-        len * Math.cos(this.angleOffset) + len / 2 * Math.cos(this.angleOffset),
-        thickness,
-        len,
-        { angle: dir * this.angleOffset }
-      );
-      
-      return Matter.Body.create({
-        parts: [part1, part2],
-        collisionFilter: getClawCollision(),
-        density: 0.05,
-        friction: 0.5
-      });
-    };
-
-    this.leftFinger = createFinger(true);
-    this.rightFinger = createFinger(false);
-    
-    // Connect fingers to the edges of the palm with stiff hinges
-    this.leftHinge = Matter.Constraint.create({
-      bodyA: this.palm,
-      pointA: { x: -this.palmWidth / 2, y: 0 },
-      bodyB: this.leftFinger,
       pointB: { x: 0, y: 0 },
-      stiffness: 1,
+      stiffness: 0.9,
       length: 0
     });
     
-    this.rightHinge = Matter.Constraint.create({
-      bodyA: this.palm,
-      pointA: { x: this.palmWidth / 2, y: 0 },
-      bodyB: this.rightFinger,
-      pointB: { x: 0, y: 0 },
-      stiffness: 1,
-      length: 0
+    // 2. Create L-Shaped Fingers using Multi-part bodies
+    // Left Finger
+    // Vertical part
+    const lf1 = Matter.Bodies.rectangle(0, 0, 12, 60); 
+    // Horizontal tip (angled inwards)
+    const lf2 = Matter.Bodies.rectangle(15, 30, 40, 12);
+    
+    this.leftFinger = Matter.Body.create({
+      parts: [lf1, lf2],
+      collisionFilter: getClawCollision(),
+      density: 0.05
     });
+    
+    // Right Finger
+    const rf1 = Matter.Bodies.rectangle(0, 0, 12, 60);
+    const rf2 = Matter.Bodies.rectangle(-15, 30, 40, 12);
+    
+    this.rightFinger = Matter.Body.create({
+      parts: [rf1, rf2],
+      collisionFilter: getClawCollision(),
+      density: 0.05
+    });
+    
+    // Initial positions relative to palm
+    Matter.Body.setPosition(this.leftFinger, { x: startX - 30, y: startY + 40 });
+    Matter.Body.setPosition(this.rightFinger, { x: startX + 30, y: startY + 40 });
     
     this.physicsWorld.add(this.palm);
     this.physicsWorld.add(this.leftFinger);
     this.physicsWorld.add(this.rightFinger);
     this.physicsWorld.addConstraint(this.palmConstraint);
-    this.physicsWorld.addConstraint(this.leftHinge);
-    this.physicsWorld.addConstraint(this.rightHinge);
   }
   
   update(input, candidates) {
     const closing = input.isSpacePressed();
-    
-    // Update aperture value
+
+    // Smoothly move between open (0) and closed (1) states
     if (closing) {
-      this.currentAperture = Math.min(1, this.currentAperture + this.closeSpeed);
-      this.tryGrab(candidates);
+      this.closeAmount = Math.min(1, this.closeAmount + this.closeSpeed);
     } else {
-      this.currentAperture = Math.max(0, this.currentAperture - this.closeSpeed * 0.5);
+      this.closeAmount = Math.max(0, this.closeAmount - this.closeSpeed);
+    }
+
+    this.updateFingerPose();
+
+    // Grabbing logic: only attempt when mostly closed and not already holding
+    if (closing) {
+      if (!this.grabConstraint && this.closeAmount > 0.7) {
+        this.tryGrab(candidates);
+      }
+    } else {
+      // Release as you open the claw
       this.release();
     }
-    
-    // Calculate and set finger angles relative to palm
-    // Open: fingers are spread (negative for left, positive for right)
-    // Closed: fingers meet (close to 0 or slightly inward)
-    const maxSweep = 1.2; // Radians to sweep
-    const leftTargetRel = (1 - this.currentAperture) * -maxSweep;
-    const rightTargetRel = (1 - this.currentAperture) * maxSweep;
-    
-    Matter.Body.setAngle(this.leftFinger, this.palm.angle + leftTargetRel);
-    Matter.Body.setAngle(this.rightFinger, this.palm.angle + rightTargetRel);
-    
-    // Stop them from drifting away due to collision impulses
-    // Setting angular velocity to 0 helps them feel "locked" to the target angle
-    Matter.Body.setAngularVelocity(this.leftFinger, 0);
-    Matter.Body.setAngularVelocity(this.rightFinger, 0);
+  }
+
+  updateFingerPose() {
+    const palm = this.palm;
+    const palmAngle = palm.angle || 0;
+
+    // Local hinge offsets on the palm
+    const hingeLeftLocal = { x: -20, y: 0 };
+    const hingeRightLocal = { x: 20, y: 0 };
+
+    // Local anchor on the finger (where hinge attaches)
+    const fingerAnchorLocal = { x: 0, y: -30 };
+
+    const worldPoint = (body, localPoint) => {
+      const rotated = Matter.Vector.rotate(localPoint, body.angle || 0);
+      return Matter.Vector.add(body.position, rotated);
+    };
+
+    // Compute hinge world positions
+    const hingeLeftWorld = worldPoint(palm, hingeLeftLocal);
+    const hingeRightWorld = worldPoint(palm, hingeRightLocal);
+
+    // Define symmetric open/closed angles relative to palm
+    // Open: fingers point mostly down and outwards
+    // Closed: fingers point more towards the center
+    const leftOpenOffset = -Math.PI * 0.7;
+    const leftClosedOffset = -Math.PI * 0.15;
+    const rightOpenOffset = Math.PI * 0.7;
+    const rightClosedOffset = Math.PI * 0.15;
+
+    const lerp = (a, b, t) => a + (b - a) * t;
+
+    const leftAngle = palmAngle + lerp(leftOpenOffset, leftClosedOffset, this.closeAmount);
+    const rightAngle = palmAngle + lerp(rightOpenOffset, rightClosedOffset, this.closeAmount);
+
+    // Position and rotate left finger
+    Matter.Body.setAngle(this.leftFinger, leftAngle);
+    const leftAnchorWorldOffset = Matter.Vector.rotate(fingerAnchorLocal, leftAngle);
+    const leftFingerPos = Matter.Vector.sub(hingeLeftWorld, leftAnchorWorldOffset);
+    Matter.Body.setPosition(this.leftFinger, leftFingerPos);
+
+    // Position and rotate right finger
+    Matter.Body.setAngle(this.rightFinger, rightAngle);
+    const rightAnchorWorldOffset = Matter.Vector.rotate(fingerAnchorLocal, rightAngle);
+    const rightFingerPos = Matter.Vector.sub(hingeRightWorld, rightAnchorWorldOffset);
+    Matter.Body.setPosition(this.rightFinger, rightFingerPos);
   }
   
   tryGrab(candidates) {
-    if (this.grabConstraint) return;
+    if (this.grabConstraint) return; // Already grabbing
     if (!candidates) return;
     
     const palmPos = this.palm.position;
     
     for (const person of candidates) {
-      if (person.inSack || person.grabbed) continue;
+      if (person.inSack) continue;
       
+      // Simple distance check from palm center
       const d = Matter.Vector.magnitude(Matter.Vector.sub(palmPos, person.body.position));
       
-      // Grab if near the "lozenge" center
-      if (d < 70) {
+      // If person is close enough to be grabbed
+      if (d < 80) {
         this.grabbedBody = person.body;
         person.grabbed = true;
         
+        // Create a constraint to hold them
         this.grabConstraint = Matter.Constraint.create({
           bodyA: this.palm,
           bodyB: person.body,
-          stiffness: 0.2, // Some slack for physics humor
-          length: 40, 
-          damping: 0.1
+          stiffness: PHYSICS_CONFIG.grabStiffness,
+          length: 30, 
+          damping: 0.5
         });
         
         this.physicsWorld.addConstraint(this.grabConstraint);
-        break;
+        break; // Only grab one at a time
       }
     }
   }
   
   release() {
     if (this.grabConstraint) {
-      const personObj = Array.from(this.physicsWorld.world.bodies)
-        .find(b => b === this.grabbedBody);
-      // Logic for releasing is handled by checking the flag if needed, 
-      // but the physics constraint is the main thing.
       this.physicsWorld.removeConstraint(this.grabConstraint);
+      // We don't have direct access to the Person instance to set grabbed=false, 
+      // but that flag was mostly for AI/State anyway.
       this.grabConstraint = null;
       this.grabbedBody = null;
     }
   }
 
   render(renderer) {
-    // Render the palm
     renderer.drawBody(this.palm, '#555');
     
-    // Render finger parts
-    const drawFinger = (finger) => {
-      for (let i = 1; i < finger.parts.length; i++) {
-        renderer.drawBody(finger.parts[i], '#999');
+    // Draw Left Finger Parts (skipping part 0 which is self)
+    if (this.leftFinger.parts.length > 1) {
+      for (let i = 1; i < this.leftFinger.parts.length; i++) {
+        renderer.drawBody(this.leftFinger.parts[i], '#999');
       }
-    };
+    } else {
+      renderer.drawBody(this.leftFinger, '#999');
+    }
+
+    // Draw Right Finger Parts
+    if (this.rightFinger.parts.length > 1) {
+      for (let i = 1; i < this.rightFinger.parts.length; i++) {
+        renderer.drawBody(this.rightFinger.parts[i], '#999');
+      }
+    } else {
+      renderer.drawBody(this.rightFinger, '#999');
+    }
     
-    drawFinger(this.leftFinger);
-    drawFinger(this.rightFinger);
-    
-    // Draw grab line
+    // Draw grab constraint tether
     if (this.grabConstraint) {
-      const a = this.grabConstraint.bodyA.position;
-      const b = this.grabConstraint.bodyB.position;
-      renderer.drawLine(a.x, a.y, b.x, b.y, '#fff', 2);
+      renderer.drawLine(
+        this.grabConstraint.bodyA.position.x,
+        this.grabConstraint.bodyA.position.y,
+        this.grabConstraint.bodyB.position.x,
+        this.grabConstraint.bodyB.position.y,
+        '#fff', 2
+      );
     }
   }
   
