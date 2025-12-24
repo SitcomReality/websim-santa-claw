@@ -105,27 +105,28 @@ export class Arm {
       renderer.drawBody(segment, '#444');
     }
     
-    // Draw constraints
+    // Helper to compute a constraint endpoint in world coordinates
+    const worldPoint = (body, point) => {
+      if (!body) return point || { x: 0, y: 0 };
+      if (!point) return { x: body.position.x, y: body.position.y };
+      // rotate the local point by body angle and add position
+      const rotated = Matter.Vector.rotate(point, body.angle || 0);
+      return Matter.Vector.add(body.position, rotated);
+    };
+    
+    // Draw constraints with proper world-space endpoints
     for (const constraint of this.constraints) {
-      if (constraint.pointA && constraint.bodyB) {
-        renderer.drawLine(
-          constraint.pointA.x,
-          constraint.pointA.y,
-          constraint.bodyB.position.x,
-          constraint.bodyB.position.y,
-          '#666',
-          2
-        );
-      } else if (constraint.bodyA && constraint.bodyB) {
-        renderer.drawLine(
-          constraint.bodyA.position.x,
-          constraint.bodyA.position.y,
-          constraint.bodyB.position.x,
-          constraint.bodyB.position.y,
-          '#666',
-          2
-        );
-      }
+      const a = worldPoint(constraint.bodyA, constraint.pointA);
+      const b = worldPoint(constraint.bodyB, constraint.pointB);
+      
+      renderer.drawLine(
+        a.x,
+        a.y,
+        b.x,
+        b.y,
+        '#666',
+        2
+      );
     }
   }
 }
