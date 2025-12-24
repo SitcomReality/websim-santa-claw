@@ -9,5 +9,5 @@ export const PHYSICS_CONFIG = {
   clawStiffness: 0.1,
   clawDamping: 0.1,
   
-  grabStiffness: 0.1
+  grabStiffness: 0.5
 };

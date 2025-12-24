@@ -9,10 +9,6 @@ export class Claw {
     this.physicsWorld = physicsWorld;
     this.grabbedBody = null;
     this.grabConstraint = null;
-
-    // 0 = fully open, 1 = fully closed
-    this.closeAmount = 0;
-    this.closeSpeed = 0.08;
     
     this.createClaw();
   }
@@ -23,7 +19,7 @@ export class Claw {
     const startY = armEnd.position.y + CONSTANTS.ARM_SEGMENT_LENGTH/2;
     
     // 1. Create Palm (small attachment point)
-    this.palm = Matter.Bodies.rectangle(startX, startY, 40, 20, {
+    this.palm = Matter.Bodies.rectangle(startX, startY, 60, 15, {
       collisionFilter: getClawCollision(),
       density: 0.1
     });
@@ -39,11 +35,9 @@ export class Claw {
     });
     
     // 2. Create L-Shaped Fingers using Multi-part bodies
-    // Left Finger
-    // Vertical part
-    const lf1 = Matter.Bodies.rectangle(0, 0, 12, 60); 
-    // Horizontal tip (angled inwards)
-    const lf2 = Matter.Bodies.rectangle(15, 30, 40, 12);
+    // Left Finger: 1st segment (vertical), 2nd segment (tip)
+    const lf1 = Matter.Bodies.rectangle(0, 30, 12, 60); 
+    const lf2 = Matter.Bodies.rectangle(15, 60, 40, 12);
     
     this.leftFinger = Matter.Body.create({
       parts: [lf1, lf2],
@@ -52,8 +46,8 @@ export class Claw {
     });
     
     // Right Finger
-    const rf1 = Matter.Bodies.rectangle(0, 0, 12, 60);
-    const rf2 = Matter.Bodies.rectangle(-15, 30, 40, 12);
+    const rf1 = Matter.Bodies.rectangle(0, 30, 12, 60);
+    const rf2 = Matter.Bodies.rectangle(-15, 60, 40, 12);
     
     this.rightFinger = Matter.Body.create({
       parts: [rf1, rf2],
@@ -61,83 +55,63 @@ export class Claw {
       density: 0.05
     });
     
-    // Initial positions relative to palm
-    Matter.Body.setPosition(this.leftFinger, { x: startX - 30, y: startY + 40 });
-    Matter.Body.setPosition(this.rightFinger, { x: startX + 30, y: startY + 40 });
+    // Initial positions relative to palm (center them)
+    Matter.Body.setPosition(this.leftFinger, { x: startX, y: startY });
+    Matter.Body.setPosition(this.rightFinger, { x: startX, y: startY });
+    
+    // 3. Hinges connecting fingers to palm - both at center
+    this.leftHinge = Matter.Constraint.create({
+      bodyA: this.palm,
+      pointA: { x: -25, y: 0 }, // Slightly offset to look like a rectangle when open
+      bodyB: this.leftFinger,
+      pointB: { x: 0, y: 0 }, 
+      stiffness: 1,
+      length: 0
+    });
+    
+    this.rightHinge = Matter.Constraint.create({
+      bodyA: this.palm,
+      pointA: { x: 25, y: 0 },
+      bodyB: this.rightFinger,
+      pointB: { x: 0, y: 0 },
+      stiffness: 1,
+      length: 0
+    });
     
     this.physicsWorld.add(this.palm);
     this.physicsWorld.add(this.leftFinger);
     this.physicsWorld.add(this.rightFinger);
     this.physicsWorld.addConstraint(this.palmConstraint);
+    this.physicsWorld.addConstraint(this.leftHinge);
+    this.physicsWorld.addConstraint(this.rightHinge);
   }
   
   update(input, candidates) {
-    const closing = input.isSpacePressed();
+    const isClosing = input.isSpacePressed();
+    
+    // Target angles relative to palm orientation
+    // Open (0) = first segments parallel
+    // Closed (45 deg = PI/4) = rotating inwards
+    const targetOffset = isClosing ? Math.PI/4 : 0;
+    
+    // Left finger rotates clockwise to close (+angle)
+    // Right finger rotates counter-clockwise to close (-angle)
+    const leftTarget = this.palm.angle + targetOffset;
+    const rightTarget = this.palm.angle - targetOffset;
 
-    // Smoothly move between open (0) and closed (1) states
-    if (closing) {
-      this.closeAmount = Math.min(1, this.closeAmount + this.closeSpeed);
+    // Use a small amount of smoothing or set directly for "instant" feel
+    Matter.Body.setAngle(this.leftFinger, leftTarget);
+    Matter.Body.setAngle(this.rightFinger, rightTarget);
+    
+    // Also set angular velocity to 0 to prevent jitter
+    Matter.Body.setAngularVelocity(this.leftFinger, 0);
+    Matter.Body.setAngularVelocity(this.rightFinger, 0);
+
+    if (isClosing) {
+      this.tryGrab(candidates);
     } else {
-      this.closeAmount = Math.max(0, this.closeAmount - this.closeSpeed);
-    }
-
-    this.updateFingerPose();
-
-    // Grabbing logic: only attempt when mostly closed and not already holding
-    if (closing) {
-      if (!this.grabConstraint && this.closeAmount > 0.7) {
-        this.tryGrab(candidates);
-      }
-    } else {
-      // Release as you open the claw
       this.release();
     }
-  }
-
-  updateFingerPose() {
-    const palm = this.palm;
-    const palmAngle = palm.angle || 0;
-
-    // Local hinge offsets on the palm
-    const hingeLeftLocal = { x: -20, y: 0 };
-    const hingeRightLocal = { x: 20, y: 0 };
-
-    // Local anchor on the finger (where hinge attaches)
-    const fingerAnchorLocal = { x: 0, y: -30 };
-
-    const worldPoint = (body, localPoint) => {
-      const rotated = Matter.Vector.rotate(localPoint, body.angle || 0);
-      return Matter.Vector.add(body.position, rotated);
-    };
-
-    // Compute hinge world positions
-    const hingeLeftWorld = worldPoint(palm, hingeLeftLocal);
-    const hingeRightWorld = worldPoint(palm, hingeRightLocal);
-
-    // Define symmetric open/closed angles relative to palm
-    // Open: fingers point mostly down and outwards
-    // Closed: fingers point more towards the center
-    const leftOpenOffset = -Math.PI * 0.7;
-    const leftClosedOffset = -Math.PI * 0.15;
-    const rightOpenOffset = Math.PI * 0.7;
-    const rightClosedOffset = Math.PI * 0.15;
-
-    const lerp = (a, b, t) => a + (b - a) * t;
-
-    const leftAngle = palmAngle + lerp(leftOpenOffset, leftClosedOffset, this.closeAmount);
-    const rightAngle = palmAngle + lerp(rightOpenOffset, rightClosedOffset, this.closeAmount);
-
-    // Position and rotate left finger
-    Matter.Body.setAngle(this.leftFinger, leftAngle);
-    const leftAnchorWorldOffset = Matter.Vector.rotate(fingerAnchorLocal, leftAngle);
-    const leftFingerPos = Matter.Vector.sub(hingeLeftWorld, leftAnchorWorldOffset);
-    Matter.Body.setPosition(this.leftFinger, leftFingerPos);
-
-    // Position and rotate right finger
-    Matter.Body.setAngle(this.rightFinger, rightAngle);
-    const rightAnchorWorldOffset = Matter.Vector.rotate(fingerAnchorLocal, rightAngle);
-    const rightFingerPos = Matter.Vector.sub(hingeRightWorld, rightAnchorWorldOffset);
-    Matter.Body.setPosition(this.rightFinger, rightFingerPos);
   }
   
   tryGrab(candidates) {
