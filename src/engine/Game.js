@@ -85,7 +85,7 @@ export class Game {
     this.sleigh.update();
     this.sack.update();
     this.arm.update(this.input);
-    this.claw.update(this.input);
+    this.claw.update(this.input, this.houseGenerator.getPeople());
     
     this.physics.update(deltaTime);
     

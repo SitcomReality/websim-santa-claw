@@ -17,8 +17,8 @@ export class Arm {
   }
   
   createArm() {
-    const startX = this.sleigh.body.position.x + CONSTANTS.SLEIGH_WIDTH/2;
-    const startY = this.sleigh.body.position.y;
+    const startX = this.sleigh.body.position.x;
+    const startY = this.sleigh.body.position.y + CONSTANTS.SLEIGH_HEIGHT/2;
     
     // Create segments
     for (let i = 0; i < CONSTANTS.ARM_SEGMENTS; i++) {
@@ -29,7 +29,8 @@ export class Arm {
         CONSTANTS.ARM_SEGMENT_LENGTH,
         {
           collisionFilter: getArmCollision(),
-          density: 0.001
+          density: 0.01, // Heavier
+          frictionAir: 0.05
         }
       );
       
@@ -38,9 +39,10 @@ export class Arm {
       
       // Connect segment
       if (i === 0) {
-        // First segment connects to pivot point
+        // First segment connects to Sleigh body
         const constraint = Matter.Constraint.create({
-          pointA: { x: startX, y: startY },
+          bodyA: this.sleigh.body,
+          pointA: { x: 0, y: CONSTANTS.SLEIGH_HEIGHT/2 },
           bodyB: segment,
           pointB: { x: 0, y: -CONSTANTS.ARM_SEGMENT_LENGTH/2 },
           stiffness: PHYSICS_CONFIG.armStiffness,
@@ -67,33 +69,22 @@ export class Arm {
   }
   
   update(input) {
-    // Update pivot point position to follow sleigh
-    const startX = this.sleigh.body.position.x + CONSTANTS.SLEIGH_WIDTH/2;
-    const startY = this.sleigh.body.position.y;
-    
-    // Handle rotation input
+    // Swing force
+    let force = 0;
     if (input.isLeftPressed()) {
-      this.pivotAngle -= this.rotationSpeed;
+      force = -0.05;
     }
     if (input.isRightPressed()) {
-      this.pivotAngle += this.rotationSpeed;
+      force = 0.05;
     }
     
-    // Clamp pivot angle
-    this.pivotAngle = Math.max(-Math.PI/3, Math.min(Math.PI/3, this.pivotAngle));
-    
-    // Apply force to first segment to swing it
-    const force = 0.001;
-    const forceX = Math.sin(this.pivotAngle) * force;
-    
-    Matter.Body.applyForce(
-      this.segments[0],
-      this.segments[0].position,
-      { x: forceX, y: 0 }
-    );
-    
-    // Update pivot constraint position
-    this.constraints[0].pointA = { x: startX, y: startY };
+    if (force !== 0) {
+      Matter.Body.applyForce(
+        this.segments[0],
+        { x: this.segments[0].position.x, y: this.segments[0].position.y + CONSTANTS.ARM_SEGMENT_LENGTH/2 },
+        { x: force, y: 0 }
+      );
+    }
   }
   
   getEndPosition() {

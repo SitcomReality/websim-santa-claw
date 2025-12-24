@@ -3,9 +3,11 @@ export const PHYSICS_CONFIG = {
   timeScale: 0.1,
   enableSleeping: false,
   
-  armStiffness: 0.01,
-  armDamping: 0.05,
+  armStiffness: 0.9,
+  armDamping: 0.1,
   
-  clawStiffness: 0.02,
-  clawDamping: 0.1
+  clawStiffness: 0.1,
+  clawDamping: 0.1,
+  
+  grabStiffness: 0.1
 };

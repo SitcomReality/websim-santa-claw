@@ -22,6 +22,10 @@ export class PhysicsWorld {
     Matter.World.remove(this.world, body);
   }
   
+  removeConstraint(constraint) {
+    Matter.World.remove(this.world, constraint);
+  }
+
   addConstraint(constraint) {
     Matter.World.add(this.world, constraint);
   }
