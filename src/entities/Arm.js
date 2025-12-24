@@ -1,6 +1,5 @@
 import Matter from 'https://esm.sh/matter-js@0.19.0';
 import { CONSTANTS } from '../config/constants.js';
-import { PHYSICS_CONFIG } from '../config/physics.js';
 import { getArmCollision } from '../utils/CollisionCategories.js';
 
 export class Arm {
@@ -10,123 +9,87 @@ export class Arm {
     this.segments = [];
     this.constraints = [];
     
-    this.pivotAngle = 0;
-    this.rotationSpeed = 0.5;
-    
     this.createArm();
   }
   
   createArm() {
-    const startX = this.sleigh.body.position.x;
-    const startY = this.sleigh.body.position.y + CONSTANTS.SLEIGH_HEIGHT/2;
+    const startBody = this.sleigh.body;
+    let prevBody = startBody;
     
-    // Create segments
+    const segmentWidth = CONSTANTS.ARM_SEGMENT_WIDTH;
+    const segmentLength = CONSTANTS.ARM_SEGMENT_LENGTH;
+    
     for (let i = 0; i < CONSTANTS.ARM_SEGMENTS; i++) {
+      const x = prevBody.position.x;
+      const y = prevBody.position.y + segmentLength;
+      
       const segment = Matter.Bodies.rectangle(
-        startX,
-        startY + (i + 1) * CONSTANTS.ARM_SEGMENT_LENGTH,
-        CONSTANTS.ARM_SEGMENT_WIDTH,
-        CONSTANTS.ARM_SEGMENT_LENGTH,
+        x, y,
+        segmentWidth,
+        segmentLength,
         {
           collisionFilter: getArmCollision(),
-          density: 0.01, // Heavier
-          frictionAir: 0.05
+          density: 0.05, // Decent weight for swinging momentum
+          frictionAir: 0.05, // Some resistance
+          chamfer: { radius: 2 } // Rounded corners
         }
       );
       
       this.segments.push(segment);
       this.physicsWorld.add(segment);
       
-      // Connect segment
-      if (i === 0) {
-        // First segment connects to Sleigh body
-        const constraint = Matter.Constraint.create({
-          bodyA: this.sleigh.body,
-          pointA: { x: 0, y: CONSTANTS.SLEIGH_HEIGHT/2 },
-          bodyB: segment,
-          pointB: { x: 0, y: -CONSTANTS.ARM_SEGMENT_LENGTH/2 },
-          stiffness: PHYSICS_CONFIG.armStiffness,
-          damping: PHYSICS_CONFIG.armDamping,
-          length: 0
-        });
-        this.constraints.push(constraint);
-        this.physicsWorld.addConstraint(constraint);
-      } else {
-        // Connect to previous segment
-        const constraint = Matter.Constraint.create({
-          bodyA: this.segments[i - 1],
-          pointA: { x: 0, y: CONSTANTS.ARM_SEGMENT_LENGTH/2 },
-          bodyB: segment,
-          pointB: { x: 0, y: -CONSTANTS.ARM_SEGMENT_LENGTH/2 },
-          stiffness: PHYSICS_CONFIG.armStiffness,
-          damping: PHYSICS_CONFIG.armDamping,
-          length: 0
-        });
-        this.constraints.push(constraint);
-        this.physicsWorld.addConstraint(constraint);
-      }
+      // Pivot constraint
+      const constraint = Matter.Constraint.create({
+        bodyA: prevBody,
+        bodyB: segment,
+        pointA: i === 0 ? { x: 0, y: CONSTANTS.SLEIGH_HEIGHT/2 } : { x: 0, y: segmentLength/2 - 5 },
+        pointB: { x: 0, y: -segmentLength/2 + 5 }, // Overlap slightly for a better joint look
+        stiffness: 0.9,
+        length: 0,
+        render: {
+          visible: true,
+          lineWidth: 5,
+          strokeStyle: '#444'
+        }
+      });
+      
+      this.constraints.push(constraint);
+      this.physicsWorld.addConstraint(constraint);
+      
+      prevBody = segment;
     }
+  }
+  
+  getTipBody() {
+    return this.segments[this.segments.length - 1];
   }
   
   update(input) {
-    // Swing force
-    let force = 0;
+    // Swing control - Apply torque/force to the top segment to swing the whole chain
+    // Because timeScale is 0.1, we need significant force to feel responsive
+    const swingForce = 0.5; 
+    
     if (input.isLeftPressed()) {
-      force = -0.05;
-    }
-    if (input.isRightPressed()) {
-      force = 0.05;
+      Matter.Body.applyForce(this.segments[0], this.segments[0].position, { x: -swingForce, y: 0 });
     }
     
-    if (force !== 0) {
-      Matter.Body.applyForce(
-        this.segments[0],
-        { x: this.segments[0].position.x, y: this.segments[0].position.y + CONSTANTS.ARM_SEGMENT_LENGTH/2 },
-        { x: force, y: 0 }
-      );
+    if (input.isRightPressed()) {
+      Matter.Body.applyForce(this.segments[0], this.segments[0].position, { x: swingForce, y: 0 });
     }
-  }
-  
-  getEndPosition() {
-    const lastSegment = this.segments[this.segments.length - 1];
-    return {
-      x: lastSegment.position.x,
-      y: lastSegment.position.y + CONSTANTS.ARM_SEGMENT_LENGTH/2
-    };
-  }
-  
-  getEndBody() {
-    return this.segments[this.segments.length - 1];
   }
   
   render(renderer) {
     // Draw segments
     for (const segment of this.segments) {
-      renderer.drawBody(segment, '#444');
-    }
-    
-    // Helper to compute a constraint endpoint in world coordinates
-    const worldPoint = (body, point) => {
-      if (!body) return point || { x: 0, y: 0 };
-      if (!point) return { x: body.position.x, y: body.position.y };
-      // rotate the local point by body angle and add position
-      const rotated = Matter.Vector.rotate(point, body.angle || 0);
-      return Matter.Vector.add(body.position, rotated);
-    };
-    
-    // Draw constraints with proper world-space endpoints
-    for (const constraint of this.constraints) {
-      const a = worldPoint(constraint.bodyA, constraint.pointA);
-      const b = worldPoint(constraint.bodyB, constraint.pointB);
+      renderer.drawBody(segment, '#aaa');
       
-      renderer.drawLine(
-        a.x,
-        a.y,
-        b.x,
-        b.y,
-        '#666',
-        2
-      );
+      // Draw joint bolts
+      const pos = segment.position;
+      const length = CONSTANTS.ARM_SEGMENT_LENGTH;
+      
+      // Top joint
+      const topPos = Matter.Vector.add(pos, Matter.Vector.rotate({ x: 0, y: -length/2 + 5 }, segment.angle));
+      renderer.drawCircle(topPos.x, topPos.y, 4, '#555');
     }
   }
 }
